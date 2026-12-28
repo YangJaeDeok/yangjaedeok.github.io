@@ -1,0 +1,296 @@
+---
+title: "FastICA로 섞인 소리 분리하기: 졸업논문 코드 다시 쓰기"
+description: "학부 졸업논문의 FastICA 음성 분리를 식에서 다시 유도하고, 코드를 새로 짜서 정량 지표로 검증한다"
+date: "2026-12-13"
+categories: [Programming, Physics, Computational Physics]
+giscus-id: fastica-bss
+jupyter: python3
+draft: true
+---
+
+학부 졸업논문에서 FastICA로 섞인 음성 신호를 분리했다. 그때는 파형을 눈으로 비교하고 끝냈는데 이번에 코드를 처음부터 다시 짜면서 정량 지표를 붙였다. 이 글은 문제 정의, 백색화와 FastICA 고정점 반복의 유도, 구현, 결과, 회고 순서로 정리한다. 졸업논문을 쓰던 시기의 이야기는 [학부 과정](../cbnu-physics-undergraduate/index.qmd) 글에 있다.
+
+::: {.callout-note title="원본과 달라진 점"}
+- **음원:** 졸업논문에 쓴 음원은 출처가 불분명해서 쓰지 않는다. 대신 코드로 만든 합성 신호를 쓴다. 실제 악기나 목소리가 아니라 통계적 성질이 다른 신호를 모은 것이다.
+- **코드:** 원본의 반복문은 외부 블로그 글의 코드를 바탕으로 했다. 원본 코드는 공개하지 않고 Hyvärinen & Oja (2000)의 식에서 새로 구현했다. 참고한 글은 맨 아래에 적었다.
+- **평가:** 원본에는 정량 지표가 없었다. 여기서는 Amari 지표와 SI-SDR을 쓴다.
+:::
+
+## 1. 문제 정의
+
+마이크 $n$개가 소리 $n$개를 동시에 녹음한다고 하자. $i$번째 마이크는 모든 소리의 선형결합을 듣는다.
+
+$$x_i(t) = \sum_{j=1}^{n} a_{ij}\, s_j(t) \quad\Longleftrightarrow\quad \mathbf{x} = A\mathbf{s}$$
+
+$\mathbf{s}$는 소스, $\mathbf{x}$는 마이크 신호, $A$는 혼합 행렬이다. 목표는 $A$를 모른 채 $\mathbf{x}$만 보고 $\mathbf{s}$를 복원하는 것이다. 분리 행렬 $W$로 $\mathbf{y} = W\mathbf{x} \approx \mathbf{s}$를 구한다. 이름 그대로 소스도 혼합 방식도 모르는 암묵 신호 분리(blind source separation)다.
+
+이 문제를 풀려면 다음 세 가정이 필요하다.
+
+1. 소스 수와 채널 수가 같다.
+2. 소스는 서로 통계적으로 독립이다.
+3. 소스는 가우스 분포가 아니다(많아야 하나만 가우스).
+
+### 순서와 크기는 풀 수 없다
+
+$P$를 소스의 순서를 바꾸는 치환 행렬, $D$를 소스마다 크기와 부호를 바꾸는 대각 행렬이라고 하자. $\mathbf{x} = A\mathbf{s}$에 둘을 끼워 넣어도 $\mathbf{x}$는 그대로다.
+
+$$\mathbf{x} = A\mathbf{s} = \left(A P^{-1} D^{-1}\right)\left(D P \mathbf{s}\right)$$
+
+그래서 ICA는 소스의 순서, 부호, 크기를 복원하지 못한다. 졸업논문에서 "출력 순서가 매번 다르다"고 했던 현상도 여기서 나온다. 평가할 때는 순서와 부호를 먼저 맞춰야 한다.
+
+### 가우스 소스는 왜 안 되는가
+
+독립인 가우스 소스는 백색화하고 나면 분포가 회전에 대해 대칭이다. 어느 방향으로 돌려도 분포가 같아서 어떤 회전이 맞는지 알려 주는 단서가 없다. 3번 가정은 이 때문에 필요하며 아래에서 직접 확인한다.
+
+## 2. 전처리: 중앙화와 백색화
+
+**중앙화**는 채널마다 평균을 뺀다. $\mathbf{x}_c = \mathbf{x} - \bar{\mathbf{x}}$.
+
+**백색화**는 채널 사이의 상관을 없애고 분산을 1로 맞춘다. 소스가 평균 0, 분산 1로 독립이면 $E\{\mathbf{s}\mathbf{s}^T\} = I$이므로 $\mathbf{x}_c$의 공분산은 다음과 같다.
+
+$$C = E\{\mathbf{x}_c\mathbf{x}_c^T\} = A\, E\{\mathbf{s}\mathbf{s}^T\} A^T = AA^T$$
+
+$C$는 대칭 행렬이라 고유값 분해 $C = EDE^T$가 있다($E$는 고유벡터, $D$는 고유값의 대각 행렬). 백색화 행렬을 다음과 같이 잡는다.
+
+$$K = E D^{-1/2} E^T, \qquad \mathbf{z} = K\mathbf{x}_c$$
+
+그러면 $E\{\mathbf{z}\mathbf{z}^T\} = K C K^T = I$다. 그리고 $\mathbf{z} = (KA)\mathbf{s}$에서
+
+$$(KA)(KA)^T = K\,AA^T K^T = KCK^T = I$$
+
+이므로 $KA$는 직교 행렬이다. 백색화의 핵심이 이 성질로, 구해야 할 $n\times n$ 행렬 $A$($n^2$개의 자유도)가 직교 행렬 $V = KA$($n(n-1)/2$개의 자유도)로 줄어든다.
+
+$$\mathbf{z} = V\mathbf{s}, \qquad V^TV = I$$
+
+남은 일은 $\mathbf{y} = W\mathbf{z}$의 출력이 서로 독립이 되게 하는 직교 행렬 $W$(이상적으로는 $V^T$)를 찾는 것이다. 졸업논문에서 SVD로 설명한 전처리도 이와 같은 내용이다.
+
+## 3. FastICA 고정점 반복
+
+### 비가우스성을 목적 함수로
+
+중심극한정리에 따르면 독립인 변수를 섞을수록 가우스에 가까워진다. 그러니 $y = \mathbf{w}^T\mathbf{z}$가 가우스에서 가장 멀어지는 방향 $\mathbf{w}$($\|\mathbf{w}\| = 1$)를 찾으면 섞이기 전의 소스 하나에 가까워진다. 비가우스성은 분산이 같은 분포 중 가우스의 엔트로피가 가장 크다는 점에서 negentropy로 재고 이를 다음 근사로 쓴다.
+
+$$J(y) \propto \left[E\{G(y)\} - E\{G(\nu)\}\right]^2, \qquad G(u) = \log\cosh u$$
+
+$\nu$는 표준 정규 확률변수다. 미분해서 나오는 $g(u) = G'(u) = \tanh u$, $g'(u) = 1 - \tanh^2 u$는 졸업논문에서 쓴 비선형 함수 그대로다.
+
+### 갱신식
+
+$\|\mathbf{w}\| = 1$ 아래에서 $E\{G(\mathbf{w}^T\mathbf{z})\}$의 극값 조건은 라그랑주 승수 $\beta$로 쓰면 다음과 같다.
+
+$$F(\mathbf{w}) = E\{\mathbf{z}\, g(\mathbf{w}^T\mathbf{z})\} - \beta\mathbf{w} = 0$$
+
+뉴턴 방법을 쓰려면 $F$의 야코비안이 필요하다. $\mathbf{z}$가 백색이라서 $E\{\mathbf{z}\mathbf{z}^T g'(\mathbf{w}^T\mathbf{z})\} \approx E\{\mathbf{z}\mathbf{z}^T\}E\{g'(\mathbf{w}^T\mathbf{z})\} = E\{g'(\mathbf{w}^T\mathbf{z})\}\, I$로 근사할 수 있다. 그러면 야코비안은 $\left(E\{g'\} - \beta\right) I$로 대각이 된다. 뉴턴 한 걸음 $\mathbf{w} - J^{-1}F$의 양변에 $(\beta - E\{g'\})$를 곱하면, 정규화로 크기가 정해지므로 다음 고정점 갱신식을 얻는다.
+
+$$\mathbf{w}^+ = E\left\{\mathbf{z}\, g(\mathbf{w}^T\mathbf{z})\right\} - E\left\{g'(\mathbf{w}^T\mathbf{z})\right\}\mathbf{w}, \qquad \mathbf{w} \leftarrow \frac{\mathbf{w}^+}{\|\mathbf{w}^+\|}$$
+
+졸업논문에서도 이 식을 썼다. 학습률이 없고 보통 몇 번 만에 수렴하는 점이 경사 상승법과 다르다. 유도의 자세한 내용은 Hyvärinen (1999)과 Hyvärinen & Oja (2000)에 있다.
+
+### deflation으로 여러 성분 찾기
+
+한 번에 방향 하나를 찾는다. $i$번째 성분은 앞서 찾은 $\mathbf{w}_1, \ldots, \mathbf{w}_{i-1}$이 같은 소스를 다시 찾지 않도록, 매 반복마다 그 방향을 빼고 정규화한다.
+
+$$\mathbf{w}_i \leftarrow \mathbf{w}_i - \sum_{j<i}(\mathbf{w}_i^T\mathbf{w}_j)\,\mathbf{w}_j, \qquad \mathbf{w}_i \leftarrow \frac{\mathbf{w}_i}{\|\mathbf{w}_i\|}$$
+
+수렴은 이전 벡터와 새 벡터가 같은 방향인지로 본다. 부호는 불확정이라 $|\langle\mathbf{w}_{old}, \mathbf{w}_{new}\rangle| \to 1$이면 된다.
+
+## 4. 구현
+
+코드는 `fastica.py`(알고리즘), `signals.py`(합성 소스와 혼합 행렬), `metrics.py`(평가) 세 파일로 나눴다.
+
+::: {.callout-note collapse="true" title="fastica.py 전체 코드"}
+```{.python}
+{{< include fastica.py >}}
+```
+:::
+
+원본 코드의 문제는 새로 구현하면서 고쳤다. 달라진 부분은 다음과 같다.
+
+| 항목 | 원본 | 이 글 |
+| --- | --- | --- |
+| 정규화 순서 | 정규화한 다음 앞선 성분을 빼서, 두 번째 이후 성분은 길이가 1이 아니다 | 직교화한 다음 정규화한다 |
+| 수렴 조건 | 판본에 따라 $\lvert\lvert\langle w,w'\rangle\rvert-1\rvert$ 또는 $\lvert\langle w,w'\rangle-1\rvert$. 뒤의 것은 부호가 뒤집히면 수렴하지 않는다 | 부호와 무관한 앞의 것으로 통일 |
+| 난수 | 시드 없음, 초기 벡터는 `rand`(양수만) | 시드를 받고 표준 정규로 뽑음 |
+| 순서 맞추기 | 100샘플 평균을 비교한 일치 비율의 `argmax`. 서로 다른 소스가 같은 출력에 대응될 수 있다 | 상관계수 행렬에 헝가리안 방법을 써서 일대일 대응 |
+| 평가 | 파형을 눈으로 비교 | Amari 지표, SI-SDR |
+| 입력 | int16 정수로 읽어 합성 | 실수 배열 |
+
+## 5. 실험
+
+### 합성 소스와 혼합
+
+졸업논문과 같은 구성으로 소스 2개(목소리와 기타)와 4개(피아노, 여성, 바이올린, 남성)를 만들었다. 이름은 소리의 성격에서 따왔을 뿐 실제 악기나 목소리는 아니다. 피아노 비슷한 소리는 음이 갑자기 시작해 지수적으로 줄고, 바이올린 비슷한 소리는 길게 이어지고, 목소리 비슷한 소리는 음절 길이의 버스트가 간격을 두고 이어지는 식이다. 샘플링 주파수는 16 kHz, 길이는 20초다.
+
+혼합은 졸업논문의 방식을 따른다. 소스를 0 dB와 무작위 감쇠 dB만큼 줄여 채널마다 합친다. 채널 $i$가 소스 $j$를 받는 이득은 $10^{-g_{(j-i)\bmod n}/20}$이다. 아래 예시는 시드 0이다.
+
+```{python}
+import sys, pathlib
+import numpy as np
+import matplotlib.pyplot as plt
+
+from fastica import center, whiten, separate
+from metrics import evaluate
+from signals import make_sources, mixing_db, mixing_random
+import plotting
+
+plt.rcParams["figure.dpi"] = 90
+
+def example(n, mix, seed=0):
+    names, S = make_sources(n, seconds=20, seed=seed)
+    A = mix(n, np.random.default_rng(seed))
+    X = A @ S
+    S_est, W_total, hist = separate(X, seed=seed)
+    return names, S, A, X, S_est, W_total, hist
+
+names2, S2, A2, X2, S2_est, W2, hist2 = example(2, mixing_db)
+names4, S4, A4, X4, S4_est, W4, hist4 = example(4, mixing_db)
+print("2채널 혼합 행렬 A =\n", A2.round(3))
+print("4채널 혼합 행렬 A =\n", A4.round(3))
+```
+
+### 2채널: 목소리와 기타
+
+```{python}
+#| label: fig-triplet2
+#| fig-cap: "2채널. 소스, 혼합 채널, FastICA 출력 (순서와 부호를 맞춘 뒤)"
+plotting.triplet(S2, X2, S2_est, names2)
+plt.show()
+```
+
+### 4채널: 피아노, 여성, 바이올린, 남성
+
+```{python}
+#| label: fig-triplet4
+#| fig-cap: "4채널. 소스, 혼합 채널, FastICA 출력 (순서와 부호를 맞춘 뒤)"
+plotting.triplet(S4, X4, S4_est, names4)
+plt.show()
+```
+
+혼합 채널은 어느 소스인지 알아보기 어렵지만 출력은 소스와 겹쳐 보일 만큼 같다. 눈으로 보는 비교는 졸업논문 때 방식 그대로이니 다음 장에서는 숫자를 본다.
+
+## 6. 정량 평가
+
+### 지표
+
+- **Amari 지표**는 혼합 행렬을 알 때 $P = W_{total}A$가 순서와 크기만 바뀐 단위행렬에 얼마나 가까운지를 0에서 1 사이로 나타낸다. 0이면 완벽한 분리다. $W_{total}$은 중앙화와 백색화까지 포함한 전체 분리 행렬이다.
+
+$$\text{Amari}(P) = \frac{1}{2n(n-1)}\left[\sum_i\left(\frac{\sum_j |p_{ij}|}{\max_j |p_{ij}|} - 1\right) + \sum_j\left(\frac{\sum_i |p_{ij}|}{\max_i |p_{ij}|} - 1\right)\right]$$
+
+- **SI-SDR**은 출력 $\hat{s}$에서 원 소스 $s$와 같은 방향 성분의 에너지를 나머지의 에너지와 비교한 값이다(dB, 클수록 좋음). 크기에 영향을 받지 않아 ICA의 크기 불확정성과 맞는다.
+
+$$\text{SI-SDR} = 10\log_{10}\frac{\|\alpha s\|^2}{\|\hat{s} - \alpha s\|^2}, \qquad \alpha = \frac{\hat{s}^Ts}{s^Ts}$$
+
+비교할 기준선도 두 가지 둔다. 하나는 혼합 채널을 그대로 쓴 경우로, 소스마다 가장 비슷한 혼합 채널의 SI-SDR을 잰다. 다른 하나는 백색화만 하고 회전을 구하지 않은 경우의 Amari 지표다.
+
+### 시드 30개
+
+시드마다 소스, 혼합 행렬, FastICA의 초기 벡터가 달라진다. 혼합 방식은 졸업논문식(dB 감쇠)과, 정규분포에서 뽑은 무작위 행렬 두 가지다.
+
+```{python}
+#| output: asis
+from experiment import run_trial, summarize
+
+rows = []
+for n in (2, 4):
+    for label, mix in (("졸업논문식 dB 감쇠", mixing_db), ("무작위 행렬", mixing_random)):
+        s = summarize([run_trial(n, mix, seed) for seed in range(30)])
+        q = lambda v: f"{v[1]:.4f} ({v[0]:.4f}-{v[2]:.4f})"
+        rows.append(f"| {n}채널 | {label} | {q(s['white_q'])} | {q(s['amari_q'])} | "
+                    f"{s['base_median']:.1f} | {s['sdr_median']:.1f} | {s['sdr_worst']:.1f} |")
+
+print("| 채널 | 혼합 방식 | Amari, 백색화만 | Amari, FastICA | SI-SDR 혼합 채널 [dB] | SI-SDR 출력 중앙값 [dB] | SI-SDR 출력 최악 [dB] |")
+print("| --- | --- | --- | --- | --- | --- | --- |")
+print("\n".join(rows))
+print("\n: Amari 지표는 중앙값(사분위수 25%-75%). SI-SDR은 모든 시드와 소스를 합친 값. {#tbl-metrics}")
+```
+
+@tbl-metrics 에서 읽을 수 있는 것은 다음과 같다.
+
+- FastICA는 네 설정 모두에서 Amari 지표 0.01 아래로 분리한다. 출력의 SI-SDR은 중앙값 40 dB 이상이고 혼합 채널의 한 자릿수 dB와 큰 차이가 난다.
+- 무작위 행렬에서는 백색화만으로 부족하다. Amari 지표가 0.4 안팎에서 0.004 이하로 내려가는 부분이 FastICA가 구하는 회전이다.
+- **졸업논문식 2채널 혼합에서는 백색화만으로도 이미 분리된다.** 이 구성은 이득이 $\begin{pmatrix}1 & a\\ a & 1\end{pmatrix}$ 꼴의 대칭 행렬이다. 소스가 서로 무상관이면 $AA^T = A^2$이고 $K = (A^2)^{-1/2} = A^{-1}$이라서 $\mathbf{z} = K A\mathbf{s} = \mathbf{s}$가 된다. FastICA가 맡는 것은 백색화 뒤의 회전인데 여기서는 회전이 이미 단위행렬이라 그 역할이 시험되지 않는다. 졸업논문의 2채널 결과도 같은 이유로 이 단계에서 이미 분리됐을 가능성이 있지만 원본 음원이 없어 확인은 하지 못했다.
+
+### 산점도로 보는 백색화와 회전
+
+2채널 신호를 점으로 찍으면 과정이 보인다. 위 이유로 졸업논문식 혼합은 쓰지 않고 무작위 혼합 행렬을 썼다.
+
+```{python}
+#| label: fig-scatter
+#| fig-cap: "무작위 혼합 행렬. 백색화로 점 구름의 모양(상관)은 맞춰지지만 회전은 남고, FastICA가 그 회전을 찾는다"
+from metrics import match
+
+_, S_a = make_sources(2, seconds=20, seed=0)
+A_a = mixing_random(2, np.random.default_rng(3))
+X_a = A_a @ S_a
+Z_a = whiten(center(X_a)[0])[0]
+S_a_est, _, _ = separate(X_a, seed=0)
+plotting.scatter_steps(S_a, X_a, Z_a, match(S_a, S_a_est)[0])
+plt.show()
+```
+
+### 반복 횟수
+
+```{python}
+#| label: fig-convergence
+#| fig-cap: "성분별 수렴 과정 (4채널 예시). 마지막 성분은 앞의 성분들과 직교한다는 조건만으로 방향이 정해져서 한 번 만에 수렴한다"
+plotting.convergence(hist4, "4 channels")
+plt.show()
+```
+
+이 예시에서는 성분마다 4번 만에 수렴했다. 마지막 성분만은 앞의 성분들과 직교해야 한다는 조건만으로 방향이 정해져서 2번 만에 끝났다. 졸업논문 코드의 반복 상한은 100회였다. 합성 신호는 비가우스성이 강해서 빨리 수렴하는 것일 수 있고 실제 음원에서도 그런지는 따로 확인해야 한다.
+
+### 가우스 소스를 넣으면
+
+소스를 가우스로 바꾸면 3번 가정이 깨진다.
+
+```{python}
+#| label: fig-gauss
+#| fig-cap: "가우스 소스는 백색화 뒤에 점 구름이 원형이라 회전을 정할 단서가 없다"
+import io
+from contextlib import redirect_stdout
+from metrics import amari_index
+
+rng = np.random.default_rng(0)
+S_g = rng.standard_normal((2, 100_000))
+A_g = mixing_random(2, rng)
+X_g = A_g @ S_g
+Z_g = whiten(center(X_g)[0])[0]
+S_g_est, _, _ = separate(X_g, seed=0)
+
+buf = io.StringIO()
+with redirect_stdout(buf):                      # 미수렴 경고 출력을 세기 위해 붙잡는다
+    amari_g = [amari_index(separate(X_g, seed=s)[1] @ A_g) for s in range(30)]
+n_warn = buf.getvalue().count("경고")
+plotting.scatter_steps(S_g, X_g, Z_g, S_g_est)
+plt.show()
+print(f"가우스 소스, 시드 30개: Amari 지표 중앙값 {np.median(amari_g):.3f}, "
+      f"200회 안에 수렴하지 못한 성분 {n_warn}개")
+```
+
+가우스 소스는 분리되지 않았다. Amari 지표가 크게 나오고 반복도 수렴하지 못하는 성분이 생긴다. 어떤 방향이든 비가우스성이 같아서 고정점이 정해지지 않는다.
+
+## 7. 한계와 회고
+
+- **합성 신호의 한계.** 이 결과는 합성 신호에서 나온 것이다. 실제 음원의 비가우스성, 소스 사이의 약한 상관, 녹음 잡음에서도 같은 수치가 나온다고 말할 수 없다.
+- **순간 혼합 모델.** $\mathbf{x} = A\mathbf{s}$는 마이크마다 소리가 곱해지는 비율만 다른 경우다. 실제 방에서는 소리가 벽에서 반사되어 시간 지연이 생기고(합성곱 혼합) 이 모델로는 풀 수 없다. 주파수 영역에서 따로 푸는 방법이 이어서 공부할 주제다.
+- **채널 수가 소스 수보다 적은 경우.** 졸업논문은 채널과 소스 수가 같은 경우만 다뤘다. 소스가 더 많으면 방정식이 부족해서 이 방법으로는 분리되지 않는다.
+- **졸업논문 때 놓친 것.** 평가 지표를 정하지 않아 "잘 됐다"를 파형으로만 말했고 졸업논문식 2채널 혼합이 백색화만으로 풀린다는 점을 몰랐다. 지금 다시 한다면 처음부터 혼합 행렬을 알 수 있는 합성 실험으로 시작하고 그 위에 실제 음원을 더했을 것이다.
+- **같은 구현이 맞는지.** scikit-learn의 `FastICA`(deflation, logcosh)와 같은 데이터로 비교했고 두 구현의 Amari 지표가 같은 수준이었다(`validate_fastica.py`).
+
+## 재현
+
+```bash
+pip install numpy scipy matplotlib    # 표와 그림
+python3 posts/fastica-bss/validate_fastica.py    # 검증 (scikit-learn이 있으면 교차 확인)
+```
+
+## 참고문헌
+
+- Hyvärinen, A., Oja, E. (2000). Independent component analysis: algorithms and applications. *Neural Networks*, 13(4-5), 411-430.
+- Hyvärinen, A. (1999). Fast and robust fixed-point algorithms for independent component analysis. *IEEE Transactions on Neural Networks*, 10(3), 626-634.
+- Bell, A. J., Sejnowski, T. J. (1995). An information-maximization approach to blind separation and blind deconvolution. *Neural Computation*, 7(6), 1129-1159.
+- Amari, S., Cichocki, A., Yang, H. H. (1996). A new learning algorithm for blind signal separation. *Advances in Neural Information Processing Systems 8*.
+- Le Roux, J., Wisdom, S., Erdogan, H., Hershey, J. R. (2019). SDR – half-baked or well done? *ICASSP 2019*.
+- 졸업논문의 원본 코드가 참고한 글: [gowrishankar.info의 ICA 글(1)](https://gowrishankar.info/blog/cocktail-party-problem-eigentheory-and-blind-source-separation-using-ica/), [같은 블로그의 글(2)](https://gowrishankar.info/blog/blind-source-separation-using-ica-a-practical-guide-to-separate-audio-signals/), [tempdev.tistory.com/35](https://tempdev.tistory.com/35)
+
+{{< include /_giscus.qmd >}}
