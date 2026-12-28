@@ -26,9 +26,9 @@ $\mathbf{s}$는 소스, $\mathbf{x}$는 마이크 신호, $A$는 혼합 행렬�
 
 이 문제를 풀려면 다음 세 가정이 필요하다.
 
-1.  소스 수와 채널 수가 같다.
-2.  소스는 서로 통계적으로 독립이다.
-3.  소스는 가우스 분포가 아니다(많아야 하나만 가우스).
+1. 소스 수와 채널 수가 같다.
+2. 소스는 서로 통계적으로 독립이다.
+3. 소스는 가우스 분포가 아니다(많아야 하나만 가우스).
 
 ### 순서와 크기는 풀 수 없다
 
@@ -99,7 +99,7 @@ $$\mathbf{w}_i \leftarrow \mathbf{w}_i - \sum_{j<i}(\mathbf{w}_i^T\mathbf{w}_j)\
 코드는 `fastica.py`(알고리즘), `signals.py`(합성 소스와 혼합 행렬), `metrics.py`(평가) 세 파일로 나눴다.
 
 ::: {.callout-note collapse="true" title="fastica.py 전체 코드"}
-``` python
+```{.python}
 {{< include fastica.py >}}
 ```
 :::
@@ -107,7 +107,7 @@ $$\mathbf{w}_i \leftarrow \mathbf{w}_i - \sum_{j<i}(\mathbf{w}_i^T\mathbf{w}_j)\
 원본 코드의 문제는 새로 구현하면서 고쳤다. 달라진 부분은 다음과 같다.
 
 | 항목 | 원본 | 이 글 |
-|------------------------|------------------------|------------------------|
+| --- | --- | --- |
 | 정규화 순서 | 정규화한 다음 앞선 성분을 빼서, 두 번째 이후 성분은 길이가 1이 아니다 | 직교화한 다음 정규화한다 |
 | 수렴 조건 | 판본에 따라 $\lvert\lvert\langle w,w'\rangle\rvert-1\rvert$ 또는 $\lvert\langle w,w'\rangle-1\rvert$. 뒤의 것은 부호가 뒤집히면 수렴하지 않는다 | 부호와 무관한 앞의 것으로 통일 |
 | 난수 | 시드 없음, 초기 벡터는 `rand`(양수만) | 시드를 받고 표준 정규로 뽑음 |
@@ -279,7 +279,7 @@ print(f"가우스 소스, 시드 30개: Amari 지표 중앙값 {np.median(amari_
 
 ## 재현
 
-``` bash
+```bash
 pip install numpy scipy matplotlib    # 표와 그림
 python3 posts/fastica-bss/validate_fastica.py    # 검증 (scikit-learn이 있으면 교차 확인)
 ```
